@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Reto OSINT — 11111</title>
+<style>
+  :root{
+    --cell:28px;
+    --bg:#0f291f;
+    --panel:#0f291f;
+    --tile:#2f3f51;
+    --tile-edge:rgba(0,0,0,.32);
+    --text:#e8eef5; --muted:#9fb3c8;
+  }
+  *{box-sizing:border-box}
+  body{
+    font-family:system-ui,Segoe UI,Roboto,Arial;
+    background:var(--bg); color:var(--text);
+    min-height:100dvh; display:flex; flex-direction:column; align-items:center;
+    gap:14px; padding:14px 18px 22px;
+  }
+  .site-header{
+    width:100%;
+    background:linear-gradient(90deg,rgba(0,176,255,.12) 0%,rgba(0,230,118,.12) 100%);
+    border:1px solid rgba(255,255,255,.06);
+    box-shadow:0 10px 30px rgba(0,0,0,.35);
+    border-radius:14px; padding:12px 16px;
+    display:flex; justify-content:center; align-items:center; position:sticky; top:10px; z-index:10;
+  }
+  .header-inner{max-width:1400px; width:100%; display:flex; align-items:center; gap:14px}
+  .logo{height:50px; width:auto}
+  .brand-text h1{margin:0; font-size:20px}
+  .brand-text small{color:var(--muted)}
+  #container{width:100%; max-width:1800px; display:flex; flex-direction:column; align-items:center; gap:10px}
+  #game{
+    display:grid; grid-gap:2px; background:var(--panel);
+    padding:6px; border:1px solid rgba(0,0,0,.35);
+    border-radius:6px; max-width:100%;
+    box-shadow:0 0 0 1px rgba(255,255,255,.03) inset;
+  }
+  .cell{width:var(--cell); height:var(--cell); display:flex; align-items:center; justify-content:center; border-radius:6px; user-select:none}
+  .wall{ background:transparent }
+  .floor{
+    background:var(--tile);
+    box-shadow:0 0 0 1px var(--tile-edge) inset, 0 1px 0 rgba(255,255,255,.03) inset;
+  }
+  .exit{ position:relative; background:transparent }
+  .exit::after{
+    content:""; position:absolute; right:12%; bottom:12%;
+    width:28%; height:28%; background:#e24646; border-radius:3px;
+    box-shadow:0 0 0 1px rgba(0,0,0,.35) inset;
+  }
+  .player{
+    background:linear-gradient(135deg,#ffd27f,#ff8a00);
+    color:#101; border-radius:6px;
+    box-shadow:0 0 0 1px rgba(0,0,0,.35) inset, 0 0 6px rgba(255,221,100,.35);
+  }
+  #hud{width:100%; max-width:1800px; display:flex; align-items:center; justify-content:flex-end; gap:10px}
+  button{
+    padding:9px 14px; border-radius:10px;
+    border:1px solid rgba(255,255,255,.08);
+    background:linear-gradient(180deg,#00b0ff,#007ac7); color:white; cursor:pointer
+  }
+  button:hover{filter:brightness(1.06)}
+  .toast{
+    position:fixed; left:50%; top:16px; transform:translateX(-50%);
+    background:rgba(0,0,0,.55); border:1px solid rgba(255,255,255,.18);
+    padding:10px 14px; border-radius:10px; display:none; z-index:30
+  }
+  .toast.show{display:block}
+</style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <img class="logo" alt="HackDef" src="hackdef.png" />
+      <div class="brand-text">
+        <h1>para llegar con ella</h1>
+        <small>Usa flechas o WASD para moverte.</small>
+      </div>
+    </div>
+  </header>
+  <div id="container">
+    <div id="game"></div>
+    <div id="hud">
+      <button id="reset">Reiniciar</button>
+    </div>
+  </div>
+  <div id="toast" class="toast" role="status"></div>
+
+<script>
+const MAP_STR = `
+#########################
+#S.......##........#...E#
+#.#.#.##....##.###...##.#
+#.#...#..#.#.#..#..####.#
+#.###.####.#.##.#.###.#.#
+#...#....#......#.##....#
+###.#.####.####.#.##.####
+#...#..#......#...##....#
+#.####.##.####.##.#####.#
+#.#....###.....#.....#..#
+#.#.##.#...#.#.####..#.##
+#.#.#..#.#.#.##.###.##.##
+#.#.#.#..#.#.#...#.....##
+#.#.#...##.###.#.##.##.##
+#....##..#.....#....###.#
+#########################
+`.trim();
+
+const PAD_FILL = '#';
+function normalizeMap(str){
+  const lines = str.replace(/\r/g,'').split('\n').filter(l => l.length > 0);
+  const maxLen = Math.max(...lines.map(l => l.length));
+  const fixed = lines.map(l => l.padEnd(maxLen, PAD_FILL));
+  return { map: fixed, rows: fixed.length, cols: maxLen };
+}
+const { map: MAP, rows: ROWS, cols: COLS } = normalizeMap(MAP_STR);
+
+const CELL_MIN = 16, CELL_MAX = 34;
+function updateCellSize() {
+  const header = document.querySelector('.site-header');
+  const hud = document.getElementById('hud');
+  const headerH = header ? header.getBoundingClientRect().height : 90;
+  const hudH = hud ? hud.getBoundingClientRect().height : 56;
+  const vPadding = 14 + 22 + 10;
+  const availW = Math.max(320, window.innerWidth - 28);
+  const availH = Math.max(320, window.innerHeight - (headerH + hudH + vPadding));
+  const cellW = Math.floor(availW / COLS);
+  const cellH = Math.floor(availH / ROWS);
+  const cell = Math.max(CELL_MIN, Math.min(CELL_MAX, Math.min(cellW, cellH)));
+  document.documentElement.style.setProperty('--cell', cell + 'px');
+}
+
+const MAX_STRAIGHT_RUN = 9;
+let player = {r:1, c:1};
+let runCount = 0;
+let lastDir = null;
+
+const game = document.getElementById('game');
+
+function build(){
+  updateCellSize();
+  game.style.gridTemplateColumns = `repeat(${COLS}, var(--cell))`;
+  game.innerHTML = '';
+  for(let r=0;r<ROWS;r++){
+    const row = MAP[r];
+    for(let c=0;c<COLS;c++){
+      const ch = row[c];
+      const el = document.createElement('div');
+      el.classList.add('cell');
+      if(ch==='#') el.classList.add('wall');
+      else if(ch==='.'||ch==='S') el.classList.add('floor');
+      else if(ch==='E') el.classList.add('exit');
+      game.appendChild(el);
+    }
+  }
+  player = findStart();
+  runCount = 0; lastDir = null;
+  placePlayer();
+}
+
+function findStart(){
+  for(let r=0;r<ROWS;r++){
+    const idx = MAP[r].indexOf('S');
+    if(idx !== -1) return {r, c: idx};
+  }
+  for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++) if(MAP[r][c]==='.') return {r,c};
+  return {r:0,c:0};
+}
+
+function placePlayer(){
+  document.querySelectorAll('.player').forEach(e=>{
+    e.classList.remove('player'); if(e.textContent==='🙂') e.textContent='';
+  });
+  const idx = player.r*COLS + player.c;
+  const cell = game.children[idx];
+  if(!cell) return;
+  cell.classList.add('player');
+  cell.textContent = '🙂';
+}
+
+function move(dr, dc, dir){
+  if (lastDir === dir && runCount >= MAX_STRAIGHT_RUN) return;
+  const nr = player.r + dr, nc = player.c + dc;
+  if(nr<0||nr>=ROWS||nc<0||nc>=COLS) return;
+  const ch = MAP[nr][nc];
+  if(ch==='#') return;
+  if (lastDir !== dir) { runCount = 0; lastDir = dir; }
+  runCount++;
+  player.r = nr; player.c = nc;
+  placePlayer();
+  if (ch==='E') toast('¡Llegaste con ella!');
+}
+
+function toast(html){
+  const t = document.getElementById('toast');
+  t.innerHTML = html; t.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(()=>t.classList.remove('show'), 2200);
+}
+
+window.addEventListener('keydown',(ev)=>{
+  const k = ev.key.toLowerCase();
+  if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(ev.key)) ev.preventDefault();
+  if(k==='arrowup'||k==='w') move(-1,0,'up');
+  else if(k==='arrowdown'||k==='s') move(1,0,'down');
+  else if(k==='arrowleft'||k==='a') move(0,-1,'left');
+  else if(k==='arrowright'||k==='d') move(0,1,'right');
+});
+
+document.getElementById('reset').addEventListener('click', ()=>{
+  player = findStart(); runCount = 0; lastDir = null; placePlayer();
+});
+
+let _rz; window.addEventListener('resize', ()=>{ clearTimeout(_rz); _rz=setTimeout(updateCellSize, 120); });
+build();
+</script>
+</body>
+</html>
